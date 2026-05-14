@@ -1,0 +1,8 @@
+*.rbxm
+*.rbxmx
+*.rbxl
+*.rbxlx
+.DS_Store
+.vscode/
+.claude/
+
