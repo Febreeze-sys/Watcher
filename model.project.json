@@ -1,0 +1,6 @@
+{
+  "name": "Watcher",
+  "tree": {
+    "$path": "src"
+  }
+}
