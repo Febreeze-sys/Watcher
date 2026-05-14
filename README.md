@@ -100,15 +100,6 @@ A fingerprint is built from the first line of the error and the originating scri
 
 `examples/basic_usage.server.lua` shows a typical server setup. `examples/error_tests.server.lua` and `examples/error_tests.client.lua` fire a handful of different error shapes on a timer, useful for verifying that the webhook actually receives events.
 
-## Roadmap
-
-Things that are not in the MVP but are on the list:
-
-- Cloudflare Worker ingest endpoint with DSN auth, server side grouping and history
-- OpenCloud sidecar to pull server logs and DataStore signals
-- Web dashboard
-- Performance and custom events
-
 ## License
 
 MIT
