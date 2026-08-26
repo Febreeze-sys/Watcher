@@ -9,7 +9,7 @@
 
 # Technified Watcher
 
-**Error reporting for Roblox games** — captures unhandled errors on the server and the client and posts them to a Discord webhook as formatted embeds.
+**Error reporting for Roblox games.** Captures unhandled errors on the server and the client and posts them to a Discord webhook as formatted embeds.
 
 <sub>By [Technified](https://technified.xyz) · [technified.xyz](https://technified.xyz)</sub>
 
@@ -113,6 +113,10 @@ Client errors reach the server over a RemoteEvent, so everything a client sends 
 ## Examples
 
 `examples/basic_usage.server.lua` shows a typical server setup. `examples/error_tests.server.lua` and `examples/error_tests.client.lua` fire a handful of different error shapes on a timer, useful for verifying that the webhook actually receives events.
+
+## Acknowledgements
+
+The branding, the final safety checks, the Discord rate limit check, and various bug fixes were done with the help of Claude Opus 4.8.
 
 ## License
 

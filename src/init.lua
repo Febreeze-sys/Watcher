@@ -7,7 +7,7 @@
 --   ╚███╔███╔╝██║  ██║   ██║   ╚██████╗██║  ██║███████╗██║  ██║
 --    ╚══╝╚══╝ ╚═╝  ╚═╝   ╚═╝    ╚═════╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝
 --
---   Technified Watcher — error reporting for Roblox games, sent straight to Discord.
+--   Technified Watcher: error reporting for Roblox games, sent straight to Discord.
 --   https://technified.xyz
 --
 -- Roblox only allows HTTP requests from the server, so the SDK auto-bridges
@@ -126,10 +126,8 @@ local function withinDedupeWindow(fp: string): boolean
 	return false
 end
 
--- Client payloads arrive over a RemoteEvent and are fully untrusted: an
--- exploiter can fire arbitrary tables. Clamp every field so a client cannot
--- forge oversized embeds or stall JSONEncode on a giant/deeply nested table,
--- and cap each player independently so one client cannot drain the global budget.
+-- Client payloads arrive over a RemoteEvent and are untrusted. Clamp every
+-- field and cap each player independently before building an embed.
 local MAX_CLIENT_MESSAGE = 500
 local MAX_CLIENT_STACK = 2000
 local MAX_CLIENT_STRING = 200
@@ -194,8 +192,7 @@ local function sanitizeClientTags(raw: any): { [string]: string }?
 	return out
 end
 
--- Keep only a shallow map of scalar values; nested tables are dropped so a
--- client cannot send a deeply nested structure to stall JSONEncode.
+-- Keep only a shallow map of scalar values; nested tables are dropped.
 local function sanitizeClientExtra(raw: any): { [string]: any }?
 	if typeof(raw) ~= "table" then
 		return nil
@@ -313,9 +310,8 @@ local function postToDiscord(event: Event, side: string): boolean
 		embeds = { buildEmbed(event, side) },
 	})
 
-	-- Discord rate-limits webhooks (HTTP 429) and can return transient 5xx.
-	-- Use RequestAsync so we can read the status code and honor Retry-After
-	-- instead of blindly dropping the event the way PostAsync would.
+	-- RequestAsync exposes the status code, so we can honor Retry-After on a
+	-- 429 and retry transient 5xx responses instead of dropping the event.
 	for attempt = 1, MAX_SEND_ATTEMPTS do
 		local ok, response = pcall(function()
 			return HttpService:RequestAsync({
@@ -397,11 +393,11 @@ local function setupServerBridge()
 		if typeof(raw) ~= "table" then
 			return
 		end
-		-- Per-player cap first: one exploiter cannot drain the shared global budget.
+		-- Per-player cap first, before the shared global budget.
 		if not withinPlayerRateLimit(player) then
 			return
 		end
-		-- Everything below is attacker-controlled; clamp before we build the embed.
+		-- Client-controlled fields; clamp before building the embed.
 		local message = clampString(raw.message, MAX_CLIENT_MESSAGE)
 		if not message then
 			return
@@ -415,7 +411,7 @@ local function setupServerBridge()
 			extra = sanitizeClientExtra(raw.extra),
 			user = { userId = player.UserId, name = player.Name },
 		}
-		-- Server-side filter on top of client filter (cross-server dedupe + rate-limit).
+		-- Server-side dedupe and rate-limit on top of the client-side checks.
 		local fp = fingerprint(event.message, event.scriptName)
 		if withinDedupeWindow(fp) then
 			return
