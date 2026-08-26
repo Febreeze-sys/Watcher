@@ -1,3 +1,7 @@
+-- ═══════════════════════════════════════════════════════════════
+--  Technified Watcher · https://technified.xyz
+-- ═══════════════════════════════════════════════════════════════
+--
 -- Watcher test: client-side errors.
 -- Place as a LocalScript in StarterPlayer > StarterPlayerScripts. Make sure
 -- Watcher.init has already been called on the client (in your client

@@ -1,6 +1,17 @@
-# Watcher
+```
+ ██╗    ██╗ █████╗ ████████╗ ██████╗██╗  ██╗███████╗██████╗
+ ██║    ██║██╔══██╗╚══██╔══╝██╔════╝██║  ██║██╔════╝██╔══██╗
+ ██║ █╗ ██║███████║   ██║   ██║     ███████║█████╗  ██████╔╝
+ ██║███╗██║██╔══██║   ██║   ██║     ██╔══██║██╔══╝  ██╔══██╗
+ ╚███╔███╔╝██║  ██║   ██║   ╚██████╗██║  ██║███████╗██║  ██║
+  ╚══╝╚══╝ ╚═╝  ╚═╝   ╚═╝    ╚═════╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝
+```
 
-Error reporting for Roblox games. Captures unhandled errors on the server and the client and posts them to a Discord webhook as formatted embeds.
+# Technified Watcher
+
+**Error reporting for Roblox games** — captures unhandled errors on the server and the client and posts them to a Discord webhook as formatted embeds.
+
+<sub>By [Technified](https://technified.xyz) · [technified.xyz](https://technified.xyz)</sub>
 
 There is no backend service to run. The SDK ships as a single Luau module. Client errors are forwarded to the server through an internal RemoteEvent because Roblox only allows outbound HTTP from the server.
 
@@ -89,12 +100,15 @@ Watcher.captureException(err, Watcher.addPlayerContext(player))
 | `environment` | `"unknown"` | e.g. `production`, `staging` |
 | `release` | `"unknown"` | game version string |
 | `tags` | `{}` | merged into every event |
-| `rateLimitPerMinute` | `30` | hard cap before events are dropped |
+| `rateLimitPerMinute` | `30` | global hard cap before events are dropped |
+| `perPlayerRateLimitPerMinute` | `10` | per-player cap on client-reported events (untrusted RemoteEvent input) |
 | `dedupeWindowSeconds` | `60` | suppress same fingerprint within window |
 | `captureUnhandled` | `true` | hook `ScriptContext.Error` |
 | `username` | `"Watcher"` | webhook display name |
 
 A fingerprint is built from the first line of the error and the originating script. Line numbers and memory addresses are normalized so a flickering error groups as one.
+
+Client errors reach the server over a RemoteEvent, so everything a client sends is treated as untrusted. The message, stack, tags, and extra are size-clamped, `extra` is flattened to scalar values (nested tables are dropped), the level is restricted to a known set, and each player gets an independent per-minute cap so a single exploiter cannot forge oversized alerts or drain the global budget. Player identity (`UserId`/`Name`) is always filled in server-side and cannot be spoofed.
 
 ## Examples
 
@@ -102,4 +116,10 @@ A fingerprint is built from the first line of the error and the originating scri
 
 ## License
 
-MIT
+MIT © [Technified](https://technified.xyz)
+
+---
+
+<div align="center">
+  <sub>Built by <a href="https://technified.xyz"><b>Technified</b></a> · <a href="https://technified.xyz">technified.xyz</a></sub>
+</div>
