@@ -1,3 +1,7 @@
+-- ═══════════════════════════════════════════════════════════════
+--  Technified Watcher · https://technified.xyz
+-- ═══════════════════════════════════════════════════════════════
+--
 -- Watcher test: server-side errors.
 -- Place as a Script in ServerScriptService. Run a playtest after Watcher.init
 -- has executed (in your "Watcher Init" script).

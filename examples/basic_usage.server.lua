@@ -1,3 +1,7 @@
+-- ═══════════════════════════════════════════════════════════════
+--  Technified Watcher · https://technified.xyz
+-- ═══════════════════════════════════════════════════════════════
+--
 -- Place in ServerScriptService as a Script.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")

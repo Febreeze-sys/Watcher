@@ -1,5 +1,15 @@
 --!strict
--- Watcher: error reporting for Roblox games, sent directly to a Discord webhook.
+--
+--   ██╗    ██╗ █████╗ ████████╗ ██████╗██╗  ██╗███████╗██████╗
+--   ██║    ██║██╔══██╗╚══██╔══╝██╔════╝██║  ██║██╔════╝██╔══██╗
+--   ██║ █╗ ██║███████║   ██║   ██║     ███████║█████╗  ██████╔╝
+--   ██║███╗██║██╔══██║   ██║   ██║     ██╔══██║██╔══╝  ██╔══██╗
+--   ╚███╔███╔╝██║  ██║   ██║   ╚██████╗██║  ██║███████╗██║  ██║
+--    ╚══╝╚══╝ ╚═╝  ╚═╝   ╚═╝    ╚═════╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝
+--
+--   Technified Watcher — error reporting for Roblox games, sent straight to Discord.
+--   https://technified.xyz
+--
 -- Roblox only allows HTTP requests from the server, so the SDK auto-bridges
 -- client events through a RemoteEvent to the server, which is the only side
 -- that talks to Discord.
@@ -15,6 +25,7 @@
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local ScriptContext = game:GetService("ScriptContext")
+local Players = game:GetService("Players")
 
 export type Config = {
 	webhookUrl: string?,
@@ -22,6 +33,7 @@ export type Config = {
 	release: string?,
 	tags: { [string]: string }?,
 	rateLimitPerMinute: number?,
+	perPlayerRateLimitPerMinute: number?,
 	dedupeWindowSeconds: number?,
 	captureUnhandled: boolean?,
 	username: string?,
@@ -48,6 +60,7 @@ local Watcher = {}
 
 local DEFAULTS = {
 	rateLimitPerMinute = 30,
+	perPlayerRateLimitPerMinute = 10,
 	dedupeWindowSeconds = 60,
 	captureUnhandled = true,
 	username = "Watcher",
@@ -60,10 +73,12 @@ local state = {
 	initialized = false,
 	config = nil :: Config?,
 	sentTimestamps = {} :: { number },
+	playerTimestamps = {} :: { [Player]: { number } },
 	fingerprintCache = {} :: { [string]: number },
 	errorConnection = nil :: RBXScriptConnection?,
 	bridge = nil :: RemoteEvent?,
 	bridgeConnection = nil :: RBXScriptConnection?,
+	playerRemovingConnection = nil :: RBXScriptConnection?,
 }
 
 local LEVEL_COLORS = {
@@ -84,7 +99,7 @@ end
 local function withinRateLimit(): boolean
 	local cfg = state.config :: Config
 	local limit = cfg.rateLimitPerMinute or DEFAULTS.rateLimitPerMinute
-	local now = os.clock()
+	local now = os.time()
 	local kept = {}
 	for _, t in ipairs(state.sentTimestamps) do
 		if now - t < 60 then
@@ -102,13 +117,110 @@ end
 local function withinDedupeWindow(fp: string): boolean
 	local cfg = state.config :: Config
 	local window = cfg.dedupeWindowSeconds or DEFAULTS.dedupeWindowSeconds
-	local now = os.clock()
+	local now = os.time()
 	local last = state.fingerprintCache[fp]
 	if last and (now - last) < window then
 		return true
 	end
 	state.fingerprintCache[fp] = now
 	return false
+end
+
+-- Client payloads arrive over a RemoteEvent and are fully untrusted: an
+-- exploiter can fire arbitrary tables. Clamp every field so a client cannot
+-- forge oversized embeds or stall JSONEncode on a giant/deeply nested table,
+-- and cap each player independently so one client cannot drain the global budget.
+local MAX_CLIENT_MESSAGE = 500
+local MAX_CLIENT_STACK = 2000
+local MAX_CLIENT_STRING = 200
+local MAX_CLIENT_TAGS = 20
+local MAX_CLIENT_EXTRA_KEYS = 30
+
+local function withinPlayerRateLimit(player: Player): boolean
+	local cfg = state.config :: Config
+	local limit = cfg.perPlayerRateLimitPerMinute or DEFAULTS.perPlayerRateLimitPerMinute
+	local now = os.time()
+	local kept = {}
+	for _, t in ipairs(state.playerTimestamps[player] or {}) do
+		if now - t < 60 then
+			table.insert(kept, t)
+		end
+	end
+	state.playerTimestamps[player] = kept
+	if #kept >= limit then
+		return false
+	end
+	table.insert(kept, now)
+	return true
+end
+
+local function clampString(value: any, max: number): string?
+	if typeof(value) ~= "string" then
+		return nil
+	end
+	if #value > max then
+		return string.sub(value, 1, max)
+	end
+	return value
+end
+
+local function sanitizeClientLevel(value: any): string
+	if typeof(value) == "string" and LEVEL_COLORS[value] then
+		return value
+	end
+	return "error"
+end
+
+local function sanitizeClientTags(raw: any): { [string]: string }?
+	if typeof(raw) ~= "table" then
+		return nil
+	end
+	local out: { [string]: string } = {}
+	local count = 0
+	for k, v in pairs(raw) do
+		if count >= MAX_CLIENT_TAGS then
+			break
+		end
+		local key = clampString(k, MAX_CLIENT_STRING)
+		local val = clampString(v, MAX_CLIENT_STRING)
+		if key and val then
+			out[key] = val
+			count += 1
+		end
+	end
+	if next(out) == nil then
+		return nil
+	end
+	return out
+end
+
+-- Keep only a shallow map of scalar values; nested tables are dropped so a
+-- client cannot send a deeply nested structure to stall JSONEncode.
+local function sanitizeClientExtra(raw: any): { [string]: any }?
+	if typeof(raw) ~= "table" then
+		return nil
+	end
+	local out: { [string]: any } = {}
+	local count = 0
+	for k, v in pairs(raw) do
+		if count >= MAX_CLIENT_EXTRA_KEYS then
+			break
+		end
+		if typeof(k) == "string" then
+			local t = typeof(v)
+			if t == "string" then
+				out[k] = clampString(v, MAX_CLIENT_STRING)
+				count += 1
+			elseif t == "number" or t == "boolean" then
+				out[k] = v
+				count += 1
+			end
+		end
+	end
+	if next(out) == nil then
+		return nil
+	end
+	return out
 end
 
 local function truncate(text: string, max: number): string
@@ -188,28 +300,56 @@ local function buildEmbed(event: Event, side: string): { [string]: any }
 	}
 end
 
+local MAX_SEND_ATTEMPTS = 3
+
 local function postToDiscord(event: Event, side: string): boolean
 	local cfg = state.config :: Config
 	if not cfg.webhookUrl or cfg.webhookUrl == "" then
 		warn("[Watcher] no webhookUrl on server, dropping event")
 		return false
 	end
-	local payload = {
+	local body = HttpService:JSONEncode({
 		username = cfg.username or DEFAULTS.username,
 		embeds = { buildEmbed(event, side) },
-	}
-	local ok, err = pcall(function()
-		HttpService:PostAsync(
-			cfg.webhookUrl :: string,
-			HttpService:JSONEncode(payload),
-			Enum.HttpContentType.ApplicationJson
-		)
-	end)
-	if not ok then
-		warn("[Watcher] failed to send: " .. tostring(err))
-		return false
+	})
+
+	-- Discord rate-limits webhooks (HTTP 429) and can return transient 5xx.
+	-- Use RequestAsync so we can read the status code and honor Retry-After
+	-- instead of blindly dropping the event the way PostAsync would.
+	for attempt = 1, MAX_SEND_ATTEMPTS do
+		local ok, response = pcall(function()
+			return HttpService:RequestAsync({
+				Url = cfg.webhookUrl :: string,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = body,
+			})
+		end)
+
+		if not ok then
+			-- Transport failure (e.g. HttpService disabled); retrying won't help.
+			warn("[Watcher] failed to send: " .. tostring(response))
+			return false
+		end
+
+		local res = response :: any
+		if res.Success then
+			return true
+		end
+
+		local status = tonumber(res.StatusCode) or 0
+		local retryable = status == 429 or status >= 500
+		if retryable and attempt < MAX_SEND_ATTEMPTS then
+			local headers = res.Headers or {}
+			local backoff = tonumber(headers["retry-after"]) or (2 ^ (attempt - 1))
+			task.wait(math.clamp(backoff, 0, 30))
+		else
+			warn(string.format("[Watcher] webhook rejected event (HTTP %d), dropping", status))
+			return false
+		end
 	end
-	return true
+
+	return false
 end
 
 -- Common dispatch: filters then routes to discord (server) or remote (client).
@@ -257,13 +397,22 @@ local function setupServerBridge()
 		if typeof(raw) ~= "table" then
 			return
 		end
+		-- Per-player cap first: one exploiter cannot drain the shared global budget.
+		if not withinPlayerRateLimit(player) then
+			return
+		end
+		-- Everything below is attacker-controlled; clamp before we build the embed.
+		local message = clampString(raw.message, MAX_CLIENT_MESSAGE)
+		if not message then
+			return
+		end
 		local event: Event = {
-			message = typeof(raw.message) == "string" and raw.message or tostring(raw.message),
-			stack = typeof(raw.stack) == "string" and raw.stack or nil,
-			scriptName = typeof(raw.scriptName) == "string" and raw.scriptName or nil,
-			level = typeof(raw.level) == "string" and raw.level or nil,
-			tags = typeof(raw.tags) == "table" and raw.tags or nil,
-			extra = typeof(raw.extra) == "table" and raw.extra or nil,
+			message = message,
+			stack = clampString(raw.stack, MAX_CLIENT_STACK),
+			scriptName = clampString(raw.scriptName, MAX_CLIENT_STRING),
+			level = sanitizeClientLevel(raw.level),
+			tags = sanitizeClientTags(raw.tags),
+			extra = sanitizeClientExtra(raw.extra),
 			user = { userId = player.UserId, name = player.Name },
 		}
 		-- Server-side filter on top of client filter (cross-server dedupe + rate-limit).
@@ -275,6 +424,10 @@ local function setupServerBridge()
 			return
 		end
 		postToDiscord(event, "client")
+	end)
+
+	state.playerRemovingConnection = Players.PlayerRemoving:Connect(function(player: Player)
+		state.playerTimestamps[player] = nil
 	end)
 end
 
@@ -392,6 +545,11 @@ function Watcher.shutdown()
 		state.bridgeConnection:Disconnect()
 		state.bridgeConnection = nil
 	end
+	if state.playerRemovingConnection then
+		state.playerRemovingConnection:Disconnect()
+		state.playerRemovingConnection = nil
+	end
+	state.playerTimestamps = {}
 	state.initialized = false
 	state.config = nil
 	state.bridge = nil
